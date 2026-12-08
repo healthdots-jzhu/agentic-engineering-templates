@@ -1,0 +1,162 @@
+# agentic.config.toml
+# Single source of truth for the Agentic Engineering Playbook harness.
+# Every threshold, command, path and switch used by tools/agentic/agentic.py,
+# the Claude Code hooks and the skills lives here. Change behaviour here, not in scripts.
+#
+# Placeholders available in command templates:
+#   {repo}      absolute repo root
+#   {file}      file path relative to the component (per-file hooks only)
+#   {base}      git ref the current task started from
+#   {min}       coverage threshold
+#   {reports}   space-separated coverage report paths
+#   {path}      temp directory holding changed files (secrets gate)
+#   {targets}   space-separated changed files (SAST)
+#   {out}       output file path
+#   {schema}    JSON schema path (external review)
+#   {model_args} "-m <model>" when external_review.model is set, else empty
+#   {config_args} "--config <file>" when gates.secrets.config_file exists, else empty
+#
+# Fixed by the harness (not configurable): local state lives under .review/, and gate names are
+# format, lint, typecheck, secrets, unit, coverage, e2e. Python 3.11+ is required.
+
+[project]
+name = "my-repo"
+# Branch that feature work is compared against when no task is active.
+base_branch = "origin/main"
+
+[tooling]
+# Versions used by bootstrap.sh. Pin to what CI uses.
+node_version = "22"
+dotnet_channel = "8.0"
+gitleaks_version = "8.30.1"
+
+[workflow]
+# Workflow step 1: max coding rounds before the agent must stop and ask the engineer.
+max_task_rounds = 3
+# Tag added to every commit the harness makes.
+commit_tag = "#AI-assisted"
+# Commit message template. Placeholders: {summary} {task_title} {kind} {round} {tag}
+commit_template = "{summary}\n\nTask: {task_title}\nKind: {kind} (review round {round})\n\n{tag}"
+# Make the closing commit even when every change is already in review-baseline commits,
+# so each task ends with an explicit, tagged "final" commit.
+final_commit_allow_empty = true
+# What to review: "task" = changes since the task started; "branch" = changes since base_branch.
+review_scope = "task"
+# While findings are open: "remind" adds a warning to every prompt; "block" rejects prompts
+# that are not about the open findings (see lock_allowed_prefixes).
+lock_mode = "remind"
+lock_allowed_prefixes = ["/code-review-pipeline", "/commit-task", "justify F-", "fix F-", "fix the rest", "status", "why F-", "F-"]
+
+[coverage]
+min_percent = 90
+# "changed" = coverage of lines changed in this task (diff-cover). Recommended for existing repos.
+# "total"   = whole-report line coverage from each component's Cobertura report.
+scope = "changed"
+changed_command = "diff-cover {reports} --compare-branch={base} --fail-under={min} --include-untracked"
+
+[findings]
+# Local, not committed: open/fixed/closed findings for the current task.
+local_file = ".review/findings.local.json"
+# Committed audit trail: findings the engineer justified without a fix.
+justified_file = ".review/justified-findings.json"
+# Severities that keep the agent locked until closed or justified.
+block_on = ["blocking", "nit"]
+justification_min_chars = 20
+id_prefix = "F"
+# At /commit-task, record open non-blocking findings (e.g. pre_existing) in the committed audit file
+# so nothing real disappears silently.
+audit_unresolved_on_commit = true
+
+[gates]
+# Order matters: unit must run before coverage (coverage reads the reports unit produces).
+task = ["format", "lint", "typecheck", "secrets", "unit", "coverage", "e2e"]
+final = ["format", "lint", "typecheck", "secrets", "unit", "coverage", "e2e"]
+# Run component gates only for components with changed files.
+only_changed_components = true
+# Seconds before a single gate command is killed.
+timeout_seconds = 1800
+
+[gates.secrets]
+command = "gitleaks dir {path} --redact --no-banner --exit-code 1 {config_args}"
+config_file = ".gitleaks.toml"
+
+[sast]
+enabled = true
+# Default Semgrep community rules need network access to semgrep.dev.
+# Point --config at a local rules folder for offline use.
+command = "semgrep scan --config p/default --sarif-output {out} --quiet --metrics off {targets}"
+output = ".review/sast.sarif"
+# SARIF level -> finding severity
+severity_map = { error = "blocking", warning = "blocking", note = "nit", none = "nit" }
+
+[external_review]
+enabled = true
+provider = "codex"
+binary = "codex"
+model = ""          # e.g. "gpt-5.5"; empty = Codex default
+command = "codex exec --sandbox read-only --ephemeral {model_args} --output-schema {schema} -o {out} -"
+schema = "tools/agentic/schemas/external-review.schema.json"
+prompt_template = "tools/agentic/prompts/external-review.md"
+output = ".review/external-review.json"
+timeout_seconds = 900
+
+[review]
+rules_file = "REVIEW.md"
+# Diffs above this many changed lines are reviewed per component, then cross-checked.
+small_diff_lines = 300
+# All four specialists run on every full review. To make security / data handling conditional,
+# remove them here; they are then added only when changed paths match the globs below.
+specialists_always = ["correctness", "tests", "security", "data_handling"]
+security_globs = ["**/auth/**", "**/sso/**", "**/*Controller*", "**/api/**", "**/routes/**", "**/*.csproj", "**/package.json", "**/pyproject.toml", ".github/**", "**/Dockerfile", "**/*.tf"]
+data_handling_globs = ["**/claims/**", "**/members/**", "**/patients/**", "**/logging/**", "**/*Log*", "**/prompts/**", "**/export*/**"]
+
+# ---------------------------------------------------------------------------
+# Components. One block per deployable unit. Commands run with the component
+# path as the working directory. Leave a command empty ("") to skip that gate.
+# coverage_report is relative to the component path; globs pick the newest match.
+# trigger_paths: extra repo-relative globs that also select this component, e.g. so a backend API
+# change runs the web app's Playwright E2E suite.
+# ---------------------------------------------------------------------------
+
+[[components]]
+name = "web"
+path = "web"
+kind = "react-ts"
+trigger_paths = ["services/claims-api/**"]
+setup = ["npm ci", "npx playwright install --with-deps"]
+format = "npx prettier --check ."
+format_file = "npx prettier --write {file}"
+lint = "npx eslint . --max-warnings=0"
+lint_file = "npx eslint --max-warnings=0 {file}"
+typecheck = "npx tsc --noEmit"
+unit = "npx vitest run --coverage --coverage.reporter=cobertura --coverage.reporter=text-summary"
+coverage_report = "coverage/cobertura-coverage.xml"
+e2e = "npx playwright test"
+
+[[components]]
+name = "claims-api"
+path = "services/claims-api"
+kind = "dotnet"
+setup = ["dotnet restore"]   # add "dotnet tool restore" if the repo has .config/dotnet-tools.json
+format = "dotnet format whitespace --verify-no-changes && dotnet format style --verify-no-changes"
+format_file = "dotnet format whitespace --include {file}"
+lint = "dotnet format analyzers --verify-no-changes --severity warn"
+lint_file = ""
+typecheck = "dotnet build --no-restore -warnaserror"
+unit = "dotnet test --no-build --collect:\"XPlat Code Coverage\" --results-directory ./TestResults"
+coverage_report = "TestResults/*/coverage.cobertura.xml"
+e2e = ""
+
+[[components]]
+name = "rules-engine"
+path = "services/rules-engine"
+kind = "python"
+setup = ["uv sync"]
+format = "uv run ruff format --check ."
+format_file = "uv run ruff format {file}"
+lint = "uv run ruff check ."
+lint_file = "uv run ruff check {file}"
+typecheck = "uv run mypy ."
+unit = "uv run pytest --cov --cov-report=xml:coverage.xml"
+coverage_report = "coverage.xml"
+e2e = ""

@@ -1,0 +1,29 @@
+# Installed by tools/agentic/bootstrap.sh (pre-commit install).
+# These hooks run on every commit, including the commits the agent makes through agentic.py.
+repos:
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+      - id: detect-private-key
+      - id: check-json
+        exclude: "(tsconfig.*\\.json|\\.vscode/.*)$"
+      - id: check-yaml
+      - id: check-toml
+
+  - repo: local
+    hooks:
+      # Uses the gitleaks binary installed by bootstrap.sh (no Go toolchain needed).
+      - id: gitleaks
+        name: Detect hardcoded secrets (gitleaks)
+        entry: gitleaks git --pre-commit --redact --staged --verbose --no-banner
+        language: system
+        pass_filenames: false
+      - id: agentic-local-review-files
+        name: Block local review files from commits
+        entry: "Local review state (.review/*.local.json, candidates, archive) must not be committed"
+        language: fail
+        files: '^\.review/(.*\.local\.json|candidates/.*|archive/.*|last-gates\.json|current-review\.json|sast\.sarif|external-review\.json)$'

@@ -1,0 +1,22 @@
+# --- Agentic Engineering Playbook (append to .gitignore) ---
+# Local review state: open/fixed findings, gate results, candidates, archives.
+.review/*
+# Committed audit trail of justified (unfixed) findings.
+!.review/justified-findings.json
+# Coverage output read by the coverage gate
+**/coverage/
+**/TestResults/
+coverage.xml
+# Playwright artifacts
+**/playwright-report/
+**/test-results/
+# Build and tool caches
+node_modules/
+**/bin/
+**/obj/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.venv/

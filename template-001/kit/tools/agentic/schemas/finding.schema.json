@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Review findings batch",
+  "description": "Format every specialist, the verifier output merge, SAST and the external reviewer use. Passed to `agentic.py findings add`.",
+  "type": "object",
+  "required": ["findings"],
+  "properties": {
+    "specialist": { "type": "string" },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["file", "line", "severity", "summary", "failure_scenario"],
+        "properties": {
+          "file": { "type": "string", "description": "Repo-relative path" },
+          "line": { "type": "integer", "minimum": 0 },
+          "severity": { "enum": ["blocking", "nit", "pre_existing"] },
+          "category": { "type": "string", "description": "Short slug, e.g. owasp-A01-idor, logic-off-by-one, tests-weakened" },
+          "summary": { "type": "string" },
+          "failure_scenario": { "type": "string", "description": "Concrete input or state -> wrong result" },
+          "evidence": { "type": "string" },
+          "suggested_fix": { "type": "string" },
+          "specialist": { "type": "string" },
+          "source": { "type": "string" },
+          "verdict": { "enum": ["CONFIRMED", "PLAUSIBLE", null] }
+        }
+      }
+    }
+  }
+}

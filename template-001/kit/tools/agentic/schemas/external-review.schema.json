@@ -1,0 +1,29 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["overall", "findings"],
+  "properties": {
+    "overall": {
+      "type": "string",
+      "description": "Two to four sentences: overall assessment of the change."
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "line", "severity", "category", "summary", "failure_scenario", "evidence", "suggested_fix"],
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "integer" },
+          "severity": { "type": "string", "enum": ["blocking", "nit", "pre_existing"] },
+          "category": { "type": "string" },
+          "summary": { "type": "string" },
+          "failure_scenario": { "type": "string" },
+          "evidence": { "type": "string" },
+          "suggested_fix": { "type": "string" }
+        }
+      }
+    }
+  }
+}

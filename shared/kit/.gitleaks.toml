@@ -1,0 +1,16 @@
+# Gitleaks configuration: default rules plus repo-specific allowlists.
+# Used by the pre-commit hook, the `secrets` gate in agentic.py, and CI.
+title = "repo gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known non-secrets"
+paths = [
+  '''(^|/)package-lock\.json$''',
+  '''(^|/)pnpm-lock\.yaml$''',
+  '''(^|/)\.review/justified-findings\.json$''',
+]
+# Add regexes for known fake values used in tests, e.g. '''test-api-key-[0-9]+'''
+regexes = []
