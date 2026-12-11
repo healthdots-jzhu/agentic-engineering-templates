@@ -25,7 +25,7 @@ Rules:
 - Only report issues with a concrete failure scenario: specific input or state leading to a specific wrong result.
 - Mark issues that existed before this diff as `pre_existing`.
 - No style nits unless the repo review rules ask for them.
-- If you find nothing for any of the "Look for" items, return an empty findings array paired with the "specialist" field e.g. {"specialist": "concurrency", "findings": []}. Do not invent findings to look useful.
+- If you find nothing for any of the "Look for" items, ensure a line in the summary field saying 0 findings e.g. "summary": [..., {"concurrency" : "0"}, ... ]. Do not invent findings to look useful.
 
 Output JSON only, matching tools/agentic/schemas/finding.schema.json:
-{"specialist": "correctness", "findings": [ {finding}, ... ]}
+{"specialist": "correctness", "findings": [ {finding}, ... ], "summary": [{"logic" : "2"}, ... ]}
