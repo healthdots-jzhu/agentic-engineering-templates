@@ -75,7 +75,7 @@ DEFAULTS: dict = {
     },
     "sast": {"enabled": False, "command": "", "output": ".review/sast.sarif",
              "severity_map": {"error": "blocking", "warning": "blocking", "note": "nit", "none": "nit"}},
-    "external_review": {"enabled": False, "provider": "codex", "binary": "codex", "model": "", "command": "",
+    "external_review": {"enabled": False, "required": False, "provider": "codex", "binary": "codex", "model": "", "command": "",
                         "schema": "tools/agentic/schemas/external-review.schema.json",
                         "prompt_template": "tools/agentic/prompts/external-review.md",
                         "output": ".review/external-review.json", "timeout_seconds": 900},
@@ -862,16 +862,30 @@ def cmd_sast(args) -> int:
 
 def cmd_external(args) -> int:
     ec = CFG["external_review"]
+    required = bool(ec.get("required"))
     out_path = rel(CANDIDATES_DIR) / "external.json"
-    if not ec.get("enabled") or not ec.get("command"):
-        write_json(out_path, {"skipped": "external review disabled", "findings": []})
-        print("External review skipped (disabled in config).")
-        return 0
-    if not shutil.which(ec["binary"]):
-        write_json(out_path, {"skipped": f"{ec['binary']} not installed", "findings": []})
-        print(f"External review skipped: {ec['binary']} not installed or not on PATH.")
-        return 0
     cur = read_json(rel(CURRENT_REVIEW_FILE), None)
+    stamp = {"round": cur.get("round"), "range_to": cur.get("range_to")} if cur else {}
+
+    def gap(kind: str, detail: str, code: int) -> int:
+        write_json(out_path, {**stamp, kind: detail, "findings": []})
+        if required:
+            print(f"External review is REQUIRED (external_review.required = true) but did not complete ({kind}: {detail.strip()}).\n"
+                  "Fix it before continuing: `npm install -g @openai/codex`, `codex login`, then re-run the Codex "
+                  "smoke test (PLAYBOOK section 4.3). /commit-task will refuse until the external review succeeds.")
+            return code or 1
+        return code
+
+    if not ec.get("enabled") or not ec.get("command"):
+        rc = gap("skipped", "external review disabled in config", 0)
+        if not required:
+            print("External review skipped (disabled in config).")
+        return rc
+    if not shutil.which(ec["binary"]):
+        rc = gap("skipped", f"{ec['binary']} not installed or not on PATH", 0)
+        if not required:
+            print(f"External review skipped: {ec['binary']} not installed or not on PATH. Report it as a gap.")
+        return rc
     if not cur:
         sys.exit("agentic.py: no review in progress. Run `review begin` first.")
     rules = rel(CFG["review"]["rules_file"])
@@ -882,28 +896,44 @@ def cmd_external(args) -> int:
                  fixed_findings=json.dumps([f for f in load_findings()["findings"] if f["status"] == "fixed"], indent=2))
     raw_out = rel(ec["output"])
     raw_out.parent.mkdir(parents=True, exist_ok=True)
+    if raw_out.exists():
+        raw_out.unlink()  # never read a previous round's output as this round's result
     model_args = f"-m {shlex.quote(ec['model'])}" if ec.get("model") else ""
     cmd = fmt(ec["command"], schema=shlex.quote(str(rel(ec["schema"]))), out=shlex.quote(str(raw_out)),
               model_args=model_args, repo=ROOT)
     code, out, dur = run_shell(cmd, ROOT, int(ec["timeout_seconds"]), stdin=prompt)
     if code != 0 or not raw_out.exists():
-        write_json(out_path, {"error": tail(out), "findings": []})
         print(f"External review failed (exit {code}). Report it as a gap:\n{tail(out, 2000)}")
-        return 2
+        return gap("error", tail(out), 2)
     try:
         result = json.loads(raw_out.read_text(encoding="utf-8"))
     except json.JSONDecodeError:
-        write_json(out_path, {"error": "external reviewer did not return JSON", "findings": []})
         print("External review returned non-JSON output; see " + str(raw_out))
-        return 2
+        return gap("error", "external reviewer did not return JSON", 2)
     findings = []
     for f in result.get("findings", []):
         f = dict(f)
         f["source"], f["specialist"] = f"external:{ec['provider']}", "external"
         findings.append(f)
-    write_json(out_path, {"overall": result.get("overall", ""), "findings": findings})
+    write_json(out_path, {**stamp, "provider": ec["provider"], "model": ec.get("model") or "(codex default)",
+                          "completed_at": now(), "overall": result.get("overall", ""), "findings": findings})
     print(f"External review ({ec['provider']}, {dur:.0f}s): {len(findings)} candidate finding(s) in {out_path.relative_to(ROOT)}")
     return 0
+
+
+def external_review_gap(state: dict) -> str | None:
+    """When external review is required, why the latest review baseline lacks a successful one (else None)."""
+    if not CFG["external_review"].get("required"):
+        return None
+    baseline = (state.get("baseline_commits") or [None])[-1]
+    result = read_json(rel(CANDIDATES_DIR) / "external.json", None)
+    if not result:
+        return "the external review has not run for this task"
+    if result.get("skipped") or result.get("error"):
+        return f"the last external review did not complete ({result.get('skipped') or result.get('error')})"
+    if result.get("range_to") != baseline:
+        return "the last successful external review was for an earlier review baseline, not the latest one"
+    return None
 
 
 # --------------------------------------------------------------------------- commit-task
@@ -928,6 +958,13 @@ def cmd_commit_task(args) -> int:
     if dirty:
         print("Cannot commit: these files changed after the last review baseline and have not been reviewed:\n  "
               + "\n  ".join(dirty[:20]) + "\nRun the task-loop gates, then /code-review-pipeline, then /commit-task.")
+        return 1
+    ext_gap = external_review_gap(state)
+    if ext_gap:
+        print(f"Cannot commit: external review is required (external_review.required = true), but {ext_gap}.\n"
+              "Fix Codex (`codex login`, smoke test in PLAYBOOK section 4.3), then run "
+              "`python3 tools/agentic/agentic.py external-review run` and verify its findings "
+              "(or re-run /code-review-pipeline).")
         return 1
     report = run_gates("final")
     print(summarize_gates(report))
@@ -1113,6 +1150,8 @@ def cmd_config(args) -> int:
         errors.append("coverage.scope must be 'changed' or 'total'")
     if CFG["workflow"]["lock_mode"] not in ("remind", "block"):
         errors.append("workflow.lock_mode must be 'remind' or 'block'")
+    if CFG["external_review"].get("required") and not CFG["external_review"].get("enabled"):
+        errors.append("external_review.required = true needs external_review.enabled = true")
     for s in CFG["findings"]["block_on"]:
         if s not in SEVERITIES:
             errors.append(f"findings.block_on: unknown severity '{s}'")

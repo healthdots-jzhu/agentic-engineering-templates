@@ -216,12 +216,16 @@ Versions come from `[tooling]` in `agentic.config.toml`.
                    # (project hooks and settings only load after you trust it); exit with /exit
    codex login     # needed for the external review
    ```
+   The external review runs the **Codex CLI on your machine** (not a direct OpenAI API call): Codex reads the repo locally and sends what it reads to OpenAI, billed to the account you sign in with (a ChatGPT plan, or an OpenAI API key). If `external_review.model` is set in `agentic.config.toml`, that account must have access to that model.
 7. **Smoke test Codex** (confirms sign-in and structured output before your first review):
    ```bash
+   MODEL="$(python3 tools/agentic/agentic.py config get external_review.model)"
    echo 'Reply with {"overall":"ok","findings":[]}' | codex exec --sandbox read-only --ephemeral \
+     ${MODEL:+-m "$MODEL"} \
      --output-schema tools/agentic/schemas/external-review.schema.json -o /tmp/codex-check.json - \
      && cat /tmp/codex-check.json
    ```
+   This uses the same model as your reviews, so a model your account can't use fails here, not in your first review.
 8. **Verify**
    ```bash
    python3 tools/agentic/agentic.py doctor           # every required tool: ok
@@ -411,7 +415,8 @@ Each approved sub-task runs steps 1–7 on its own. After each `/commit-task`, t
 | `gates.timeout_seconds` | `1800` | Per-command timeout |
 | `gates.secrets.command` / `config_file` | gitleaks dir / `.gitleaks.toml` | Secret scan |
 | `sast.enabled` / `command` / `severity_map` | Semgrep `p/default` | SAST in review; SARIF level → severity |
-| `external_review.enabled` / `binary` / `model` / `command` | Codex, read-only sandbox, structured output | External review; set `model` to pin a Codex model |
+| `external_review.enabled` / `binary` / `model` / `command` | Codex, read-only sandbox, structured output | External review; set `model` to pin a Codex model (every engineer's account must have access to it) |
+| `external_review.required` | `true` | A skipped or failed Codex review stops the pipeline, and `/commit-task` refuses until Codex has reviewed the latest baseline. `false`: recorded as a gap and skipped |
 | `external_review.timeout_seconds` | `900` | Codex time limit |
 | `review.rules_file` | `REVIEW.md` | Rules all reviewers read |
 | `review.small_diff_lines` | `300` | Above this, review per component plus a cross-component pass |
@@ -474,7 +479,7 @@ All commands: `python3 tools/agentic/agentic.py <command>`.
 codex exec --sandbox read-only --ephemeral [-m <model>] --output-schema tools/agentic/schemas/external-review.schema.json -o .review/external-review.json -
 ```
 
-Codex also reads `AGENTS.md`. If Codex isn't installed, the step is skipped; if it isn't signed in or errors, the command fails. Either way the gap is reported and the review continues.
+Codex also reads `AGENTS.md`. With `external_review.required = true` (the default), a missing, signed-out or failing Codex stops the pipeline with the fix to apply, and `/commit-task` refuses until a Codex review has succeeded for the latest review baseline. A disabled or skipped external review can't slip through unnoticed. With `required = false`, the step is skipped (not installed) or fails (not signed in, error), the gap is reported and the review continues.
 
 **Maintaining the rules.** When engineers keep justifying the same kind of finding, or keep correcting the same thing, add a line to `REVIEW.md` (do-not-flag, convention or severity override). That's how the pipeline gets quieter and sharper over time.
 
@@ -522,6 +527,8 @@ In CI there's no active task, so changes are measured against `project.base_bran
 | Coverage: `No lines with coverage information in this diff` | Changed files aren't in any Cobertura report | Check the coverage `include`/`source` settings; non-code changes pass |
 | `git commit failed (pre-commit hooks may have blocked it)` | gitleaks or a hygiene hook failed | Read the hook output; remove the secret (and rotate it if it was real) |
 | External review skipped or failed | Codex not installed, not signed in, or wrong flags for your version | `npm install -g @openai/codex`, `codex login`, re-run the smoke test in 4.3 |
+| `Cannot commit: external review is required` | Codex was skipped or failed, or hasn't reviewed the latest baseline | Fix Codex as above, run `agentic external-review run`, verify its findings, then `/commit-task` |
+| Codex error about the model | `external_review.model` isn't available to your ChatGPT plan or API key | Use a model your account has, or clear `model` to use the Codex default; re-run the smoke test |
 | Bootstrap stops at "python3 >= 3.11" | Old distro Python | Follow the printed deadsnakes steps or use Ubuntu 24.04 |
 | `Task '...' is not finished` | You started a new task before `/commit-task` | Finish with `/commit-task`, or abandon with `task done --force` |
 | Planner didn't register sub-tasks | A personal/plugin skill with the same name was used | Disable the duplicate (section 4.4) |

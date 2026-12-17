@@ -67,8 +67,11 @@ For LARGE diffs, split by component and run specialists per component, then one 
 ## Stage 6: External review
 
 Run `agentic external-review run`. Codex reviews the same range read-only and writes candidates to
-`.review/candidates/external.json`. If it is skipped or fails (not installed, not signed in, error), record
-that as a coverage gap and continue.
+`.review/candidates/external.json`. If it is skipped or fails (not installed, not signed in, error):
+- If `agentic config get external_review.required` prints `True`, STOP the pipeline here. Show the engineer
+  the command's output and the fix it prints. Do not continue to stage 7, and do not suggest disabling
+  the requirement; `/commit-task` will refuse until the external review succeeds for this baseline.
+- Otherwise record it as a coverage gap and continue.
 
 ## Stage 7: Verify the external findings
 

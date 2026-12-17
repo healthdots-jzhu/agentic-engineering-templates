@@ -91,9 +91,13 @@ severity_map = { error = "blocking", warning = "blocking", note = "nit", none = 
 
 [external_review]
 enabled = true
+# true: a missing, signed-out or failing Codex stops the review, and /commit-task refuses until
+# Codex has reviewed the latest review baseline. false: it is recorded as a coverage gap and skipped.
+required = true
 provider = "codex"
 binary = "codex"
-model = ""          # e.g. "gpt-5.5"; empty = Codex default
+model = ""          # e.g. "gpt-5.5"; empty = Codex default. Every engineer's ChatGPT plan or
+                    # OpenAI API key must have access to it; the smoke test (PLAYBOOK 4.3) checks this.
 command = "codex exec --sandbox read-only --ephemeral {model_args} --output-schema {schema} -o {out} -"
 schema = "tools/agentic/schemas/external-review.schema.json"
 prompt_template = "tools/agentic/prompts/external-review.md"
